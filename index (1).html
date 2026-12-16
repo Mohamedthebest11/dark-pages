@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hollow House</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:Georgia,serif;color:#ddd;user-select:none}
+  canvas{display:block}
+  #vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 45%,rgba(0,0,0,.85) 100%)}
+  #red{position:fixed;inset:0;pointer-events:none;background:#900;opacity:0;transition:opacity .2s}
+  #cross{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:rgba(255,255,255,.5);pointer-events:none}
+  #obj{position:fixed;left:18px;top:14px;font-size:16px;color:#bbb;text-shadow:0 0 6px #000;max-width:55vw;display:none}
+  #obj small{display:block;color:#777;margin-top:3px}
+  #prompt{position:fixed;left:50%;top:58%;transform:translateX(-50%);font-size:18px;color:#fff;text-shadow:0 0 8px #000;opacity:0;transition:opacity .15s;pointer-events:none}
+  #sub{position:fixed;left:50%;bottom:9%;transform:translateX(-50%);width:min(80vw,760px);text-align:center;font-size:20px;line-height:1.4;text-shadow:0 0 8px #000,0 0 3px #000;opacity:0;transition:opacity .3s;pointer-events:none}
+  #sub b{color:#e6a8a8}
+  #stam{position:fixed;left:18px;bottom:18px;width:120px;height:4px;background:#1a1a1a;opacity:0;transition:opacity .3s}
+  #stam div{height:100%;width:100%;background:#9ab}
+  #note{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-1deg);width:min(86vw,470px);background:#d9ceae;color:#2a2418;padding:24px 30px;box-shadow:0 0 80px #000;display:none;font-size:19px;line-height:1.5;white-space:pre-line}
+  #note h3{margin:0 0 10px;font-size:15px;letter-spacing:2px;text-transform:uppercase;color:#6b5a38}
+  #note .hint{margin-top:14px;font-size:13px;color:#7a6a48;text-align:right}
+  #screen{position:fixed;inset:0;background:rgba(0,0,0,.9);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;cursor:pointer;padding:20px;transition:background 2s}
+  #screen h1{font-size:clamp(34px,7vw,68px);letter-spacing:8px;margin:0 0 18px;color:#b22;font-weight:normal}
+  #screen p{max-width:620px;font-size:19px;line-height:1.55;color:#aaa;margin:6px 0}
+  #screen .small{font-size:15px;color:#777}
+  #screen.white{background:#f2efe6}
+  #screen.white h1{color:#222}
+  #screen.white p{color:#444}
+</style>
+</head>
+<body>
+<div id="vig"></div><div id="red"></div><div id="cross"></div>
+<div id="obj"></div><div id="prompt"></div><div id="sub"></div><div id="stam"><div></div></div>
+<div id="note"></div>
+<div id="screen">
+  <h1>HOLLOW HOUSE</h1>
+  <p>Three nights ago your sister Lena called you in a whisper:<br><i>"Sam, come to Hollow House. Don't let it hear you."</i></p>
+  <p>Now you're standing in her front hall, and the door has just locked behind you.</p>
+  <p class="small"><br>WASD move &nbsp;·&nbsp; Mouse look &nbsp;·&nbsp; E interact &nbsp;·&nbsp; Shift sprint<br>Headphones recommended. Click to enter.</p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+const $ = id => document.getElementById(id);
+if (typeof THREE === 'undefined') {
+  $('screen').innerHTML = '<p>Could not load the 3D engine (Three.js). Check your internet connection and refresh the page.</p>';
+  return;
+}
+const rand = (a, b) => a + Math.random() * (b - a);
+
+// ======================= Renderer / scene =======================
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.insertBefore(renderer.domElement, document.body.firstChild);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x020203);
+scene.fog = new THREE.FogExp2(0x030305, 0.085);
+const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 60);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+});
+
+// ======================= Lights =======================
+scene.add(new THREE.AmbientLight(0x20263a, 0.55));
+const torch = new THREE.SpotLight(0xffeccc, 2.2, 24, Math.PI / 5.5, 0.55, 1.4);
+torch.castShadow = true;
+torch.shadow.mapSize.set(1024, 1024);
+torch.shadow.camera.near = 0.15; torch.shadow.camera.far = 24; torch.shadow.bias = -0.0005;
+torch.position.set(0.15, -0.1, 0);
+camera.add(torch); camera.add(torch.target); torch.target.position.set(0, 0, -3);
+camera.add(new THREE.PointLight(0x3a4560, 0.25, 5));
+
+const lightDefs = [];
+function roomLight(color, base, dist, x, y, z, flick) {
+  const l = new THREE.PointLight(color, base, dist); l.position.set(x, y, z); scene.add(l);
+  const d = { l, base, flick }; lightDefs.push(d); return d;
+}
+const hallLight    = roomLight(0xffa860, 0.8, 9, 0, 2.8, 0, 0.15);
+const kitchenLight = roomLight(0xff9a50, 0.9, 9, 8, 2.6, 0.3, 0.25);
+const tvLight      = roomLight(0x7a9acc, 0.7, 7, -11, 1.1, 0, 0.5);
+const moonLight    = roomLight(0x6688cc, 0.9, 9, 0, 1.9, -10.8, 0.03);
+const candleLight  = roomLight(0xff8a3a, 1.3, 8, 8.5, 0.95, 10, 0.2);
+const lenaGlow     = roomLight(0x9ab4ff, 0.5, 5, 8, 1.6, 10.2, 0.1);
+
+// ======================= Textures & materials =======================
+function tex(w, h, fn, rx, ry) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  fn(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 4; return t;
+}
+const woodTex = tex(256, 256, (g, w, h) => {
+  for (let i = 0; i < 8; i++) {
+    const y = i * h / 8;
+    g.fillStyle = `hsl(25,35%,${28 + Math.random() * 14}%)`; g.fillRect(0, y, w, h / 8);
+    for (let k = 0; k < 40; k++) { g.fillStyle = `rgba(0,0,0,${Math.random() * .12})`; g.fillRect(Math.random() * w, y + Math.random() * h / 8, rand(10, 60), 1); }
+    g.fillStyle = 'rgba(0,0,0,.65)'; g.fillRect(0, y, w, 2);
+  }
+}, 6.5, 6.5);
+const wallTex = tex(256, 256, (g, w, h) => {
+  g.fillStyle = '#4b5149'; g.fillRect(0, 0, w, h);
+  for (let x = 0; x < w; x += 32) { g.fillStyle = 'rgba(255,255,255,.05)'; g.fillRect(x, 0, 16, h); }
+  for (let i = 0; i < 500; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * .08})`; g.fillRect(Math.random() * w, Math.random() * h, rand(2, 30), rand(2, 30)); }
+  const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.5)');
+  g.fillStyle = gr; g.fillRect(0, 0, w, h);
+}, 1, 1);
+const stoneTex = tex(256, 256, (g, w, h) => {
+  g.fillStyle = '#3a3a3c'; g.fillRect(0, 0, w, h);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+    const off = r % 2 ? 32 : 0, l = 30 + Math.random() * 14;
+    g.fillStyle = `hsl(220,4%,${l}%)`; g.fillRect(c * 64 + off + 2, r * 64 + 2, 60, 60);
+  }
+  for (let i = 0; i < 400; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * .12})`; g.fillRect(Math.random() * w, Math.random() * h, rand(2, 20), rand(2, 20)); }
+}, 1, 1);
+
+const mat = (color, r = .9, extra = {}) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: r }, extra));
+const mWood = mat(0x4a3322, .8), mDark = mat(0x2a1d14, .8), mFab = mat(0x5a2d2d, 1), mFab2 = mat(0x2f3b4a, 1);
+const mWhite = mat(0xa9adad, .5), mCounter = mat(0x6b6f6f, .6), mBlack = mat(0x0a0a0a, .3), mCrate = mat(0x5a4630, .9), mBed = mat(0x8a8a80, 1);
+
+// ======================= World building =======================
+const WH = 3.2, WT = 0.3;
+const wallMeshes = []; let colliders = [];
+
+function wall(x1, z1, x2, z2, kind) {
+  const horiz = z1 === z2, L = Math.abs(horiz ? x2 - x1 : z2 - z1) + WT;
+  const cx = (x1 + x2) / 2, cz = (z1 + z2) / 2;
+  const t = (kind === 'stone' ? stoneTex : wallTex).clone(); t.needsUpdate = true; t.repeat.set(L / 3, 1);
+  const w = horiz ? L : WT, d = horiz ? WT : L;
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, WH, d), new THREE.MeshStandardMaterial({ map: t, roughness: .95 }));
+  m.position.set(cx, WH / 2, cz); m.castShadow = m.receiveShadow = true; scene.add(m); wallMeshes.push(m);
+  colliders.push({ x1: cx - w / 2, x2: cx + w / 2, z1: cz - d / 2, z2: cz + d / 2 });
+}
+function box(w, h, d, x, y, z, m, solid = true) {
+  const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  b.position.set(x, y, z); b.castShadow = b.receiveShadow = true; scene.add(b);
+  if (solid) colliders.push({ x1: x - w / 2, x2: x + w / 2, z1: z - d / 2, z2: z + d / 2 });
+  return b;
+}
+function cyl(r, h, x, y, z, m, solid = true) {
+  const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 14), m);
+  c.position.set(x, y, z); c.castShadow = c.receiveShadow = true; scene.add(c);
+  if (solid) colliders.push({ x1: x - r, x2: x + r, z1: z - r, z2: z + r });
+  return c;
+}
+
+// Hall (center)
+wall(-4,-4,-1,-4); wall(1,-4,4,-4);   // north: bedroom door gap
+wall(-4,4,-1,4);   wall(1,4,4,4);     // south: front door gap
+wall(-4,-4,-4,-1); wall(-4,1,-4,4);   // west: opening to living room
+wall(4,-4,4,-1);   wall(4,1,4,4);     // east: opening to kitchen
+// Living room
+wall(-12,-4,-4,-4); wall(-12,4,-4,4); wall(-12,-4,-12,4);
+// Kitchen (cellar door gap in the south wall)
+wall(4,-4,12,-4); wall(12,-4,12,4); wall(4,4,7,4); wall(9,4,12,4);
+// Bedroom
+wall(-4,-12,4,-12); wall(-4,-12,-4,-4); wall(4,-12,4,-4);
+// Cellar (stone)
+wall(4,12,12,12,'stone'); wall(4,4,4,12,'stone'); wall(12,4,12,12,'stone');
+
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(26, 26), new THREE.MeshStandardMaterial({ map: woodTex, roughness: .85 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const cellarFloor = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), new THREE.MeshStandardMaterial({ map: stoneTex.clone(), roughness: 1 }));
+cellarFloor.material.map.needsUpdate = true; cellarFloor.material.map.repeat.set(3, 3);
+cellarFloor.rotation.x = -Math.PI / 2; cellarFloor.position.set(8, 0.01, 8); cellarFloor.receiveShadow = true; scene.add(cellarFloor);
+const ceil = new THREE.Mesh(new THREE.PlaneGeometry(26, 26), mat(0x1a1a1c, 1));
+ceil.rotation.x = Math.PI / 2; ceil.position.y = WH; scene.add(ceil);
+
+// Doors
+const doorMat = mat(0x3b2616, .7);
+function makeDoor(cx, cz) {
+  const pivot = new THREE.Group(); pivot.position.set(cx - 0.9, 0, cz);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(1.8, WH, 0.12), doorMat);
+  m.position.set(0.9, WH / 2, 0); m.castShadow = m.receiveShadow = true; pivot.add(m); scene.add(pivot);
+  const col = { x1: cx - 0.95, x2: cx + 0.95, z1: cz - 0.12, z2: cz + 0.12 }; colliders.push(col);
+  wallMeshes.push(m);
+  return { pivot, mesh: m, col };
+}
+const bedroomDoor = makeDoor(0, -4), cellarDoor = makeDoor(8, 4), exitDoor = makeDoor(0, 4);
+const doorAnims = [];
+function openDoor(d) {
+  doorAnims.push({ p: d.pivot, t: 0 });
+  const i = colliders.indexOf(d.col); if (i >= 0) colliders.splice(i, 1);
+}
+
+// ---------- Hall ----------
+const rug = new THREE.Mesh(new THREE.PlaneGeometry(4, 3), mat(0x4a1414, 1));
+rug.rotation.x = -Math.PI / 2; rug.position.set(0, 0.02, 0); rug.receiveShadow = true; scene.add(rug);
+box(1.1, 0.8, 0.6, 2.9, 0.4, 2.9, mWood);
+box(0.6, 2.2, 0.4, -3.5, 1.1, 3.4, mDark);                           // grandfather clock
+box(0.05, 1.2, 0.9, -3.8, 1.7, -2.4, mDark, false); box(0.05, 1.0, 0.7, 3.8, 1.7, -2.6, mDark, false); // frames
+// ---------- Living room ----------
+box(3, 0.5, 1.1, -8, 0.25, -3.0, mFab); box(3, 0.9, 0.3, -8, 0.75, -3.5, mFab);   // couch
+box(1.6, 0.45, 0.9, -8, 0.225, -0.8, mWood);                                      // coffee table
+box(1, 0.5, 1, -10.5, 0.25, 2.3, mFab2); box(1, 0.8, 0.25, -10.5, 0.75, 2.85, mFab2); // armchair
+box(0.5, 0.6, 1.8, -11.5, 0.3, 0, mWood);                                         // TV stand
+box(0.15, 0.9, 1.5, -11.6, 1.05, 0, mBlack);                                      // TV
+const tvScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 0.75), new THREE.MeshStandardMaterial({ color: 0x111418, emissive: 0x4a5a6a, emissiveIntensity: .3 }));
+tvScreen.rotation.y = Math.PI / 2; tvScreen.position.set(-11.5, 1.05, 0); scene.add(tvScreen);
+box(2.6, 2.4, 0.4, -8, 1.2, 3.6, mDark);                                          // bookshelf
+// ---------- Kitchen ----------
+box(6, 0.9, 0.7, 8, 0.45, -3.45, mCounter); box(0.9, 2, 0.8, 11.4, 1, -3.4, mWhite);
+box(2, 0.8, 1.2, 8, 0.4, 0.8, mWood);
+box(0.5, 0.9, 0.5, 6.5, 0.45, 0.8, mDark); box(0.5, 0.9, 0.5, 9.5, 0.45, 0.8, mDark);
+const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 10), new THREE.MeshBasicMaterial({ color: 0xffd9a0 }));
+bulb.position.set(8, 2.6, 0.3); scene.add(bulb);
+// ---------- Bedroom ----------
+box(2, 0.4, 3, -2.4, 0.2, -10.3, mDark); box(1.9, 0.25, 2.9, -2.4, 0.52, -10.3, mBed); box(1.2, 0.2, 0.5, -2.4, 0.72, -11.4, mBed, false);
+const wardrobe = box(1.8, 2.3, 0.7, 2.6, 1.15, -11.4, mDark);
+box(0.8, 0.8, 1.6, -3.45, 0.4, -6.4, mWood);                                      // desk
+const win = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.4), new THREE.MeshBasicMaterial({ color: 0x1b2a4a }));
+win.position.set(0, 1.9, -11.83); scene.add(win);
+box(1.9, 0.06, 0.05, 0, 1.9, -11.8, mDark, false); box(0.06, 1.5, 0.05, 0, 1.9, -11.8, mDark, false);
+// ---------- Cellar ----------
+box(0.8, 0.8, 0.8, 5.2, 0.4, 5.3, mCrate); box(0.7, 0.7, 0.7, 5.3, 0.35, 6.2, mCrate);
+box(0.9, 0.9, 0.9, 11.0, 0.45, 5.5, mCrate); box(0.8, 0.8, 0.8, 11.0, 0.4, 10.9, mCrate); box(0.8, 0.8, 0.8, 5.3, 0.4, 10.9, mCrate);
+cyl(0.4, 1, 6.2, 0.5, 8.2, mDark); cyl(0.4, 1, 10.6, 0.5, 8.0, mDark);
+box(0.5, 0.5, 0.5, 8.5, 0.25, 10, mCrate);                                        // candle crate
+cyl(0.03, 0.2, 8.5, 0.6, 10, mat(0xddd8c0, 1), false);
+const flame = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffa040 }));
+flame.position.set(8.5, 0.74, 10); scene.add(flame);
+
+// ======================= Characters =======================
+function makeLena() {
+  const g = new THREE.Group();
+  const skin = mat(0xcfc8c4, .9, { emissive: 0x1a1a20 }), dress = mat(0x9fb0c4, 1, { emissive: 0x0e141c }), hair = mat(0x1a120d, 1);
+  const add = (geo, m, x, y, z, rz = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.z = rz; o.castShadow = true; g.add(o); return o; };
+  add(new THREE.CylinderGeometry(0.16, 0.42, 1.0, 14), dress, 0, 0.75, 0);          // skirt
+  add(new THREE.CylinderGeometry(0.15, 0.17, 0.45, 12), dress, 0, 1.45, 0);         // torso
+  add(new THREE.SphereGeometry(0.17, 16, 14), skin, 0, 1.9, 0);                     // head
+  add(new THREE.SphereGeometry(0.185, 16, 14), hair, 0, 1.93, -0.04).scale.set(1, 1.05, 1.05);
+  add(new THREE.CylinderGeometry(0.17, 0.12, 0.7, 10), hair, 0, 1.55, -0.1);        // long hair
+  add(new THREE.CylinderGeometry(0.04, 0.035, 0.7, 8), skin, -0.24, 1.3, 0, 0.12);  // arms
+  add(new THREE.CylinderGeometry(0.04, 0.035, 0.7, 8), skin, 0.24, 1.3, 0, -0.12);
+  add(new THREE.CylinderGeometry(0.045, 0.04, 0.5, 8), skin, -0.1, 0.25, 0);        // legs
+  add(new THREE.CylinderGeometry(0.045, 0.04, 0.5, 8), skin, 0.1, 0.25, 0);
+  const eye = mat(0x000000, 1);
+  add(new THREE.SphereGeometry(0.03, 8, 8), eye, -0.06, 1.92, 0.15); add(new THREE.SphereGeometry(0.03, 8, 8), eye, 0.06, 1.92, 0.15);
+  return g;
+}
+function makeEntity() {
+  const g = new THREE.Group(), m = mat(0x050506, 1);
+  const add = (geo, x, y, z, rz = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.z = rz; o.castShadow = true; g.add(o); return o; };
+  add(new THREE.CylinderGeometry(0.14, 0.22, 1.5, 10), 0, 1.3, 0);
+  const head = add(new THREE.SphereGeometry(0.16, 12, 12), 0, 2.35, 0); head.scale.set(0.8, 1.5, 0.8); g.userData.head = head;
+  add(new THREE.BoxGeometry(0.06, 1.6, 0.06), -0.3, 1.2, 0, 0.08); add(new THREE.BoxGeometry(0.06, 1.6, 0.06), 0.3, 1.2, 0, -0.08);
+  add(new THREE.BoxGeometry(0.08, 1.0, 0.08), -0.1, 0.5, 0); add(new THREE.BoxGeometry(0.08, 1.0, 0.08), 0.1, 0.5, 0);
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+  for (const x of [-0.05, 0.05]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), eyeM); e.position.set(x, 2.37, 0.12); g.add(e); }
+  return g;
+}
+const lena = makeLena(); lena.position.set(8, 0, 10.8); scene.add(lena);
+const entity = makeEntity(); entity.visible = false; scene.add(entity);
+
+// ======================= Props to pick up =======================
+function paper(x, y, z, ry = 0) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.42), new THREE.MeshStandardMaterial({ color: 0xd8cfae, emissive: 0x3a3320, roughness: 1, side: THREE.DoubleSide }));
+  m.rotation.set(-Math.PI / 2, 0, ry); m.position.set(x, y, z); scene.add(m); return m;
+}
+function keyMesh(x, y, z, col) {
+  const g = new THREE.Group(), m = mat(col, .3, { metalness: .8, emissive: 0x442a00 });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(.05, .015, 8, 16), m); ring.position.x = -.07;
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(.14, .02, .02), m); shaft.position.x = .03;
+  const t1 = new THREE.Mesh(new THREE.BoxGeometry(.02, .05, .02), m); t1.position.set(.08, -.03, 0);
+  g.add(ring, shaft, t1); g.position.set(x, y, z); g.rotation.x = -Math.PI / 2; scene.add(g); return g;
+}
+
+// ======================= Audio (generated, no files) =======================
+let ac, master;
+function initAudio() {
+  if (ac) return;
+  try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  master = ac.createGain(); master.gain.value = 0.7; master.connect(ac.destination);
+  const o = ac.createOscillator(), o2 = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain();
+  o.type = 'sawtooth'; o.frequency.value = 38; o2.type = 'sine'; o2.frequency.value = 57;
+  f.type = 'lowpass'; f.frequency.value = 140; g.gain.value = 0.05;
+  o.connect(f); o2.connect(f); f.connect(g); g.connect(master); o.start(); o2.start();
+  setInterval(() => { if (!S.over) { Math.random() < .5 ? sfx.creak() : sfx.thud(.12); } }, 14000);
+}
+function tone(f, d, g, type = 'sine', slideTo) {
+  if (!ac) return; const t = ac.currentTime, o = ac.createOscillator(), v = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t); if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + d);
+  v.gain.setValueAtTime(g, t); v.gain.exponentialRampToValueAtTime(.0001, t + d);
+  o.connect(v); v.connect(master); o.start(t); o.stop(t + d);
+}
+function noise(d, g, fq = 1200) {
+  if (!ac) return; const n = Math.floor(ac.sampleRate * d), b = ac.createBuffer(1, n, ac.sampleRate), a = b.getChannelData(0);
+  for (let i = 0; i < n; i++) a[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const s = ac.createBufferSource(), v = ac.createGain(), f = ac.createBiquadFilter();
+  f.type = 'lowpass'; f.frequency.value = fq; s.buffer = b; v.gain.value = g; s.connect(f); f.connect(v); v.connect(master); s.start();
+}
+const sfx = {
+  step: () => noise(.08, .1, 500), page: () => noise(.25, .15, 3000),
+  creak: () => tone(90, 1.2, .12, 'sawtooth', 55), thud: (g = .5) => tone(60, .3, g),
+  key: () => { tone(1400, .25, .12, 'triangle'); tone(2100, .3, .08, 'triangle'); },
+  stinger: () => { noise(.8, .5, 4000); tone(220, 1, .25, 'sawtooth', 110); tone(233, 1, .25, 'sawtooth', 117); },
+  scare: () => { noise(1.4, .9, 6000); tone(120, 1.2, .5, 'sawtooth', 40); },
+  beat: () => { tone(55, .18, .55); setTimeout(() => tone(48, .22, .4), 170); }
+};
+
+// ======================= Game state & UI =======================
+const S = { locked: false, started: false, over: false, restart: false, reading: false, talking: false,
+  hasBedKey: false, hasCellarKey: false, bedOpen: false, cellOpen: false, exitOpen: false, cellarSeen: false,
+  entity: false, entSpeed: 1.3, notes: 0, blackout: 0, time: 0, lenaTurn: false, afterRead: null };
+
+function setObj(t) { $('obj').innerHTML = 'Objective: ' + t + '<small>Notes found: ' + S.notes + ' / 4</small>'; }
+
+let subQ = [], subCur = null, subT = 0;
+function say(text, who = '', dur = 4.2) { subQ.push({ text, who, dur }); }
+function talk(lines, done) {
+  S.talking = true; subQ = [];
+  lines.forEach((l, i) => subQ.push({ who: l[0], text: l[1], dur: l[2] || 4, last: i === lines.length - 1, done: i === lines.length - 1 ? done : null }));
+}
+function updateSubs(dt) {
+  if (subCur) {
+    subT -= dt;
+    if (subT <= 0) { const c = subCur; subCur = null; $('sub').style.opacity = 0; if (c.last) { S.talking = false; if (c.done) c.done(); } }
+  }
+  if (!subCur && subQ.length) {
+    subCur = subQ.shift(); subT = subCur.dur;
+    $('sub').innerHTML = (subCur.who ? '<b>' + subCur.who + ':</b> ' : '') + subCur.text; $('sub').style.opacity = 1;
+  }
+}
+function readNote(title, text, after) {
+  S.reading = true; S.afterRead = after; sfx.page();
+  $('note').innerHTML = '<h3>' + title + '</h3>' + text + '<div class="hint">[E] close</div>'; $('note').style.display = 'block';
+}
+function closeNote() {
+  if (!S.reading) return; S.reading = false; $('note').style.display = 'none';
+  const f = S.afterRead; S.afterRead = null; if (f) f();
+}
+
+// ======================= Interactables =======================
+const items = [];
+function addItem(obj, label, use, range = 2.6) {
+  const it = { obj, label, use, range, active: true }; items.push(it); return it;
+}
+function removeItem(it) { it.active = false; it.obj.visible = false; }
+function spawnEntity(x, z, speed) { entity.position.set(x, 0, z); entity.visible = true; S.entity = true; S.entSpeed = speed; }
+
+const note1 = addItem(paper(2.9, 0.81, 2.9, 0.4), 'Read note', it => {
+  removeItem(it); S.notes++;
+  readNote("Lena's note", "Sam —\n\nIf you're reading this, you came. I knew you would.\nDon't trust the quiet in this house. It listens.\nI hid my room key where we used to watch TV.\n\n— L", () => {
+    setObj('Search the living room (west of the hall).'); say("Her handwriting. She was here... and she's scared.");
+  });
+});
+const bedKey = addItem(keyMesh(-8.3, 0.47, -0.8, 0xc8a050), 'Take key', it => {
+  removeItem(it); S.hasBedKey = true; sfx.key();
+  setObj('Unlock the bedroom door, north of the hall.');
+  say("A key tagged 'Lena's room'. Something just shifted in the kitchen...", '', 4.5);
+  spawnEntity(8, 0, 1.3);
+}, 2.4);
+const note2 = addItem(paper(-7.6, 0.46, -0.8, -0.3), 'Read torn page', it => {
+  removeItem(it); S.notes++;
+  readNote('Torn page', "It only moves when you aren't looking.\n\nKeep your eyes on it and it can't take another step.\nTurn your back, and it closes the distance.\n\nDon't run blind.");
+}, 2.4);
+const bedDoorItem = addItem(bedroomDoor.mesh, 'Open door', it => {
+  if (!S.hasBedKey) { say("Locked. Lena's key must be somewhere in the house.", '', 3.5); return; }
+  S.bedOpen = true; removeItem(it); it.obj.visible = true; openDoor(bedroomDoor); sfx.creak(); sfx.key();
+  setObj('Search the bedroom.');
+}, 3.2);
+const note3 = addItem(paper(-3.45, 0.81, -6.4, 1.2), "Read diary page", it => {
+  removeItem(it); S.notes++;
+  readNote("Lena's diary", "March 3rd\n\nMom keeps the cellar locked now. She says the fire took everything down there.\nBut every night I hear someone crying under the floor.\nI hid the cellar key in my wardrobe.\n\nSam, if I don't make it — it isn't what you think.", () => {
+    S.blackout = 2.6; sfx.stinger();
+    setObj('Find the cellar key (check the wardrobe).');
+    say("The light... something drained it. Keep moving.", '', 4);
+  });
+});
+const wardItem = addItem(wardrobe, 'Search wardrobe', it => {
+  removeItem(it); it.obj.visible = true; S.hasCellarKey = true; sfx.key();
+  setObj('Unlock the cellar door, in the kitchen.');
+  say('Behind her old coats: a heavy iron key. The cellar.', '', 4);
+}, 3.2);
+const note4 = addItem(paper(8.3, 0.81, 0.8, -0.5), 'Read newspaper', it => {
+  removeItem(it); S.notes++;
+  readNote('Newspaper clipping', "HOLLOW HOUSE FIRE CLAIMS YOUNG LIFE\n\nA fire swept through the Hollow house late Tuesday night. A teenage girl, Lena, did not make it out. Her older brother, Sam, was pulled from the cellar window.\n\nThe house has stood empty ever since.", () => {
+    say("No... that's not right. I was just... I was just on the phone with her.", 'Sam', 5);
+  });
+}, 2.4);
+const cellarDoorItem = addItem(cellarDoor.mesh, 'Open cellar door', it => {
+  if (!S.hasCellarKey) { say('Locked. Cold air seeps from underneath.', '', 3.5); return; }
+  S.cellOpen = true; removeItem(it); it.obj.visible = true; openDoor(cellarDoor); sfx.creak(); sfx.key();
+  S.entSpeed = 1.7; setObj('Go down to the cellar.');
+  say('Cold air pours out. A faint candle glow... someone is down there.', '', 4.5);
+}, 3.4);
+const lenaItem = addItem(lena, 'Talk to Lena', it => {
+  it.active = false; S.lenaTurn = true; setObj('...');
+  talk([
+    ['Lena', "You're late, Sam.", 3.2],
+    ['Sam', "Lena...? You called me. You're alive.", 4],
+    ['Lena', 'I call every year. You always come. You always leave alone.', 5],
+    ['Lena', 'The fire, Sam. You remember now, don\'t you? I pushed you out through the cellar window.', 6],
+    ['Lena', "That thing in the dark isn't hunting me. It's what's left of that night. It follows you because you keep coming back.", 7],
+    ['Lena', "Let go. I'm okay. Walk out the front door... and don't look back.", 5.5]
+  ], () => {
+    lena.visible = false; candleLight.base = 0; lenaGlow.base = 0; flame.visible = false; sfx.stinger();
+    S.exitOpen = true; spawnEntity(5.2, 11.3, 2.9);
+    setObj('RUN. Reach the front door.'); say("The candle dies. Something is breathing in the dark. RUN.", '', 4.5);
+  });
+}, 3.6);
+const exitItem = addItem(exitDoor.mesh, 'Open front door', it => {
+  if (!S.exitOpen) { say("Locked. The door won't budge.", '', 3.2); return; }
+  endGame();
+}, 3.4);
+
+// ======================= Player & collisions =======================
+const keys = {}; let yaw = 0, pitch = 0;
+const P = { x: 0, z: 2.4, bob: 0, stam: 1, step: 0 };
+function collides(x, z, r) {
+  for (const b of colliders) {
+    const cx = Math.max(b.x1, Math.min(x, b.x2)), cz = Math.max(b.z1, Math.min(z, b.z2));
+    if ((x - cx) ** 2 + (z - cz) ** 2 < r * r) return true;
+  }
+  return false;
+}
+function movePlayer(dt) {
+  let f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+  let s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  const moving = f || s; if (moving) { const l = Math.hypot(f, s); f /= l; s /= l; }
+  const sprint = (keys.ShiftLeft || keys.ShiftRight) && moving && P.stam > 0.02;
+  P.stam = Math.max(0, Math.min(1, P.stam + (sprint ? -0.28 : 0.2) * dt));
+  const sp = sprint ? 4.2 : 2.5;
+  const dx = (-Math.sin(yaw) * f + Math.cos(yaw) * s) * sp * dt, dz = (-Math.cos(yaw) * f - Math.sin(yaw) * s) * sp * dt;
+  if (!collides(P.x + dx, P.z, 0.32)) P.x += dx;
+  if (!collides(P.x, P.z + dz, 0.32)) P.z += dz;
+  if (moving) {
+    P.bob += dt * (sprint ? 11 : 7.5);
+    const ph = Math.floor(P.bob / Math.PI); if (ph !== P.step) { P.step = ph; sfx.step(); }
+  }
+  $('stam').style.opacity = P.stam < 0.98 ? 1 : 0; $('stam').firstElementChild.style.width = (P.stam * 100) + '%';
+}
+
+// ======================= Interaction targeting =======================
+const rcOcc = new THREE.Raycaster(), fwd = new THREE.Vector3(), tmpV = new THREE.Vector3(), toIt = new THREE.Vector3();
+function findTarget() {
+  camera.getWorldDirection(fwd); let best = null, ba = 0.96;
+  for (const it of items) {
+    if (!it.active) continue;
+    it.obj.getWorldPosition(tmpV); toIt.copy(tmpV).sub(camera.position);
+    const d = toIt.length(); if (d > it.range) continue;
+    toIt.normalize(); const c = toIt.dot(fwd); if (c < ba) continue;
+    rcOcc.set(camera.position, toIt); rcOcc.far = d;
+    const h = rcOcc.intersectObjects(wallMeshes, false);
+    if (h.length && h[0].distance < d - 0.45) continue;
+    ba = c; best = it;
+  }
+  return best;
+}
+
+// ======================= The creature =======================
+// Graph of rooms/doorways so it walks through doors instead of walls.
+const NODES = { LR: [-8, 0], DW: [-4, 0], H: [0, 0], DE: [4, 0], K: [8, 0], DC: [8, 4], C: [8, 8], DN: [0, -4], B: [0, -8] };
+const ADJ = { LR: ['DW'], DW: ['LR', 'H'], H: ['DW', 'DE', 'DN'], DE: ['H', 'K'], K: ['DE', 'DC'], DC: ['K', 'C'], C: ['DC'], DN: ['H', 'B'], B: ['DN'] };
+function nearestNode(x, z) {
+  let best = null, bd = 1e9;
+  for (const k in NODES) { const d = (NODES[k][0] - x) ** 2 + (NODES[k][1] - z) ** 2; if (d < bd) { bd = d; best = k; } }
+  return best;
+}
+function blocked(a, b) { const e = [a, b].sort().join('-'); return (e === 'B-DN' && !S.bedOpen) || (e === 'C-DC' && !S.cellOpen); }
+function path(a, b) {
+  if (a === b) return [a];
+  const prev = { [a]: null }, q = [a];
+  while (q.length) { const c = q.shift(); if (c === b) break; for (const n of ADJ[c]) { if (prev[n] !== undefined || blocked(c, n)) continue; prev[n] = c; q.push(n); } }
+  if (prev[b] === undefined) return null;
+  const p = []; for (let c = b; c; c = prev[c]) p.unshift(c); return p;
+}
+const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), ev = new THREE.Vector3(), ed = new THREE.Vector3();
+function isSeen() {
+  camera.updateMatrixWorld(); pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(pm);
+  for (const y of [1.0, 1.7, 2.3]) {
+    ev.set(entity.position.x, y, entity.position.z); if (!frustum.containsPoint(ev)) continue;
+    ed.copy(ev).sub(camera.position); const d = ed.length(); ed.normalize();
+    rcOcc.set(camera.position, ed); rcOcc.far = d;
+    if (rcOcc.intersectObjects(wallMeshes, false).length === 0) return true;
+  }
+  return false;
+}
+let wasSeen = false, lastStinger = -10, hbT = 0;
+function updateEntity(dt) {
+  if (!S.entity) return 99;
+  const ex = entity.position.x, ez = entity.position.z, dist = Math.hypot(P.x - ex, P.z - ez);
+  const seen = isSeen();
+  if (seen && !wasSeen && dist < 20 && S.time - lastStinger > 6) { sfx.stinger(); lastStinger = S.time; }
+  wasSeen = seen;
+  if (!seen) {                                        // it ONLY moves while you're not looking
+    let tx, tz; const eN = nearestNode(ex, ez), pN = nearestNode(P.x, P.z);
+    if (eN === pN) { tx = P.x; tz = P.z; }
+    else { const p = path(eN, pN); if (p && p.length > 1) { tx = NODES[p[1]][0]; tz = NODES[p[1]][1]; } else { tx = ex; tz = ez; } }
+    const dx = tx - ex, dz = tz - ez, d = Math.hypot(dx, dz);
+    if (d > 0.05) { const st = Math.min(d, S.entSpeed * dt); entity.position.x += dx / d * st; entity.position.z += dz / d * st; }
+  }
+  entity.rotation.y = Math.atan2(P.x - ex, P.z - ez);
+  entity.userData.head.rotation.z = Math.sin(S.time * 2.5) * 0.18;
+  if (dist < 1.05) die();
+  hbT -= dt; if (dist < 14 && hbT <= 0) { sfx.beat(); hbT = 0.35 + dist / 14 * 0.8; }
+  return dist;
+}
+
+// ======================= Lights / atmosphere =======================
+let flickT = 0, flickV = 1;
+function updateLights(dt, near) {
+  if (S.blackout > 0) {
+    S.blackout -= dt; torch.intensity = 0; for (const d of lightDefs) d.l.intensity = 0; tvScreen.material.emissiveIntensity = 0; return;
+  }
+  flickT -= dt;
+  if (flickT <= 0) { flickT = rand(0.05, 0.25); flickV = Math.random() < (near < 7 ? 0.45 : 0.03) ? rand(0.1, 0.6) : 1; }
+  torch.intensity = 2.2 * flickV;
+  for (const d of lightDefs) d.l.intensity = d.base * (1 - d.flick * Math.random());
+  tvScreen.material.emissiveIntensity = 0.15 + Math.random() * 0.45;
+  flame.scale.setScalar(0.8 + Math.random() * 0.5);
+}
+
+// ======================= End states =======================
+function showScreen(html, cls) { const s = $('screen'); s.className = cls || ''; s.innerHTML = html; s.style.display = 'flex'; }
+function die() {
+  if (S.over) return; S.over = true; S.restart = true; sfx.scare();
+  $('red').style.opacity = 1; $('prompt').style.opacity = 0; if (document.exitPointerLock) document.exitPointerLock();
+  setTimeout(() => showScreen('<h1>IT FOUND YOU</h1><p>The house keeps its secrets.</p><p class="small">Click to try again</p>'), 1000);
+}
+function endGame() {
+  if (S.over) return; S.over = true; S.restart = true; openDoor(exitDoor); sfx.creak();
+  $('prompt').style.opacity = 0; $('red').style.opacity = 0;
+  setTimeout(() => {
+    if (document.exitPointerLock) document.exitPointerLock();
+    showScreen('<h1>THE END</h1><p>The door opens onto cold morning light. Behind you, the house is finally silent.</p><p>For the first time in years, Sam doesn\'t look back.</p><p class="small"><br>Notes found: ' + S.notes + ' / 4 &nbsp;·&nbsp; Click to play again</p>', 'white');
+  }, 2200);
+}
+
+// ======================= Main loop =======================
+function update(dt) {
+  updateSubs(dt);
+  let near = 99;
+  if (!S.reading && !S.talking) {
+    movePlayer(dt);
+    near = updateEntity(dt);
+    if (!S.cellarSeen && P.x > 4.2 && P.x < 11.8 && P.z > 5) {
+      S.cellarSeen = true; say("A candle burns in the corner. A girl is standing there, facing the wall.", '', 4.5);
+    }
+  }
+  camera.position.set(P.x, 1.62 + Math.sin(P.bob) * 0.035, P.z);
+  camera.rotation.set(pitch, yaw, 0);
+  if (S.lenaTurn) lena.rotation.y += (Math.PI - lena.rotation.y) * Math.min(1, dt * 1.3);
+  updateLights(dt, near);
+  $('red').style.opacity = near < 3 ? (3 - near) / 3 * 0.35 : 0;
+  const t = (!S.reading && !S.talking) ? findTarget() : null;
+  if (t) { $('prompt').textContent = '[E] ' + t.label; $('prompt').style.opacity = 1; } else $('prompt').style.opacity = 0;
+}
+const clock = new THREE.Clock();
+function loop() {
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (S.started && S.locked && !S.over) { S.time += dt; update(dt); }
+  for (const a of doorAnims) if (a.t < 1) { a.t = Math.min(1, a.t + dt / 1.2); a.p.rotation.y = -1.75 * (1 - Math.pow(1 - a.t, 3)); }
+  renderer.render(scene, camera);
+}
+
+// ======================= Input & flow =======================
+function begin() {
+  $('obj').style.display = 'block'; setObj('...');
+  yaw = 0; pitch = 0; camera.position.set(P.x, 1.62, P.z); camera.rotation.set(0, 0, 0);
+  sfx.thud(.8); noise(.4, .5, 800);
+  talk([
+    ['', 'Three nights ago, my sister Lena called me. She was whispering.', 4.2],
+    ['Lena (voicemail)', '"Sam, come to Hollow House. Don\'t let it hear you."', 4.5],
+    ['', "The line went dead. And now the front door has locked behind me.", 4.5]
+  ], () => { setObj('Find Lena. Search the house.'); say('WASD move  ·  E interact  ·  Shift sprint', '', 5); });
+}
+$('screen').addEventListener('click', () => {
+  if (S.restart) { location.reload(); return; }
+  initAudio(); renderer.domElement.requestPointerLock();
+});
+document.addEventListener('pointerlockchange', () => {
+  S.locked = document.pointerLockElement === renderer.domElement;
+  if (S.locked) { $('screen').style.display = 'none'; if (!S.started) { S.started = true; begin(); } }
+  else if (S.started && !S.over) showScreen('<h1>PAUSED</h1><p class="small">Click to resume</p>');
+});
+document.addEventListener('pointerlockerror', () => showScreen('<h1>HOLLOW HOUSE</h1><p>Your browser blocked mouse capture. Try opening the page directly (not inside a preview frame) and click again.</p>'));
+document.addEventListener('mousemove', e => {
+  if (!S.locked) return;
+  yaw -= e.movementX * 0.0021; pitch = Math.max(-1.45, Math.min(1.45, pitch - e.movementY * 0.0021));
+});
+document.addEventListener('mousedown', () => { if (S.locked && S.reading) closeNote(); });
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (e.code === 'KeyE' && S.started && S.locked && !S.over) {
+    if (S.reading) { closeNote(); return; }
+    if (S.talking) return;
+    const t = findTarget(); if (t) t.use(t);
+  }
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+
+loop();
+})();
+</script>
+</body>
+</html>
